@@ -4,14 +4,21 @@ namespace App\Filament\Resources\Events\Tables;
 
 use App\Models\BusinessAccount;
 use App\Models\Event;
+use App\Models\Payout;
 use App\Services\EventAdmin;
+use App\Services\EventFinancialsAdmin;
+use App\Services\PayoutAdmin;
+use App\Services\PayoutStatement;
+use App\Support\Money;
 use Closure;
 use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -21,6 +28,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
 
 class EventsTable
 {
@@ -120,6 +128,10 @@ class EventsTable
                     self::gate('reactivate', 'Reactivate sales', 'reactivate_event',
                         fn (Event $e) => $e->sales_status === Event::SALES_FROZEN,
                         'Sales reactivated', 'reactivate', 'success'),
+
+                    self::feeTermsAction(),
+                    self::statementAction(),
+                    self::recordPayoutAction(),
                 ]),
             ]);
     }
@@ -230,6 +242,121 @@ class EventsTable
 
                 self::perform('Prices saved', fn () => app(EventAdmin::class)->setSectionPrices($record, self::admin(), $prices));
             });
+    }
+
+    /** Edit one event's fee terms. Tickets already sold keep the fees they were sold with. */
+    private static function feeTermsAction(): Action
+    {
+        return Action::make('feeTerms')
+            ->label('Fee terms')
+            ->modalHeading('Fee terms for this event')
+            ->modalDescription('Changes apply to tickets sold from now on. Tickets already sold keep the fees they were sold with. The minimum charge and payout delay are applied when the payout is recorded.')
+            ->fillForm(fn (Event $record): array => self::termsFormData($record))
+            ->schema([
+                TextInput::make('creation_fee')->label('Creation fee')->numeric()->minValue(0)->step(0.01)->prefix('$')->required(),
+                TextInput::make('ticket_fee_flat')->label('Flat Bookcat fee per ticket')->numeric()->minValue(0)->step(0.01)->prefix('$')->required(),
+                TextInput::make('ticket_fee_pct')->label('Bookcat fee on the ticket price')->numeric()->minValue(0)->maxValue(50)->step(0.01)->suffix('%')->required(),
+                TextInput::make('processing_fee_pct')->label('Processing fee')->numeric()->minValue(0)->maxValue(50)->step(0.01)->suffix('%')->required(),
+                TextInput::make('minimum_charge')
+                    ->label('Minimum charge')
+                    ->helperText('If Bookcat\'s ticket fees for the event come to less than this, the gap is deducted from the payout. Enter 0 for no minimum.')
+                    ->numeric()->minValue(0)->step(0.01)->prefix('$')->required(),
+                TextInput::make('payout_delay')->label('Payout delay (business days after the event ends)')->numeric()->integer()->minValue(0)->maxValue(90)->required(),
+            ])
+            ->visible(fn (Event $record): bool => self::can('override_financial_terms') && ! $record->is_free)
+            ->action(function (array $data, Event $record) {
+                $values = [
+                    'creation_fee_cents' => (int) round(((float) $data['creation_fee']) * 100),
+                    'ticket_fee_flat_cents' => (int) round(((float) $data['ticket_fee_flat']) * 100),
+                    'ticket_fee_bps' => (int) round(((float) $data['ticket_fee_pct']) * 100),
+                    'processing_fee_bps' => (int) round(((float) $data['processing_fee_pct']) * 100),
+                    'minimum_charge_cents' => (int) round(((float) $data['minimum_charge']) * 100),
+                    'payout_delay_business_days' => (int) $data['payout_delay'],
+                ];
+
+                self::perform('Fee terms saved', fn () => app(EventFinancialsAdmin::class)->updateTerms($record, self::admin(), $values));
+            });
+    }
+
+    /** @return array<string, float|int> */
+    private static function termsFormData(Event $event): array
+    {
+        $terms = $event->financialTerms;
+
+        return [
+            'creation_fee' => ((int) $terms?->creation_fee_cents) / 100,
+            'ticket_fee_flat' => ((int) $terms?->ticket_fee_flat_cents) / 100,
+            'ticket_fee_pct' => ((int) $terms?->ticket_fee_bps) / 100,
+            'processing_fee_pct' => ((int) $terms?->processing_fee_bps) / 100,
+            'minimum_charge' => ((int) $terms?->minimum_charge_cents) / 100,
+            'payout_delay' => (int) $terms?->payout_delay_business_days,
+        ];
+    }
+
+    /** A read-only look at what the organizer is owed right now. */
+    private static function statementAction(): Action
+    {
+        return Action::make('statement')
+            ->label('Payout statement')
+            ->modalHeading(fn (Event $record): string => 'Payout statement: '.$record->title)
+            ->modalDescription(fn (Event $record): HtmlString => self::statementHtml($record))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Close')
+            ->visible(fn (): bool => self::can('record_manual_payout'));
+    }
+
+    private static function recordPayoutAction(): Action
+    {
+        return Action::make('recordPayout')
+            ->label('Record payout')
+            ->color('success')
+            ->modalHeading('Record a payout')
+            ->modalDescription(fn (Event $record): HtmlString => self::statementHtml($record))
+            ->schema([
+                DatePicker::make('paid_on')->label('Date paid')->default(now())->maxDate(now())->required(),
+                Select::make('method')->label('How it was paid')->options(Payout::METHODS)->required(),
+                TextInput::make('reference')->label('Reference')->helperText('Transfer or cheque number.')->required()->maxLength(100),
+                Textarea::make('notes')->rows(2)->maxLength(1000),
+            ])
+            ->visible(fn (Event $record): bool => self::can('record_manual_payout')
+                && ($record->ends_at ?? $record->starts_at)?->isPast() === true
+                && ! Payout::where('event_id', $record->id)->exists())
+            ->action(fn (array $data, Event $record) => self::perform(
+                'Payout recorded',
+                fn () => app(PayoutAdmin::class)->record($record, self::admin(), $data),
+            ));
+    }
+
+    private static function statementHtml(Event $event): HtmlString
+    {
+        $s = PayoutStatement::forEvent($event);
+        $c = $s['currency'];
+
+        $row = fn (string $label, string $value, bool $strong = false): string => '<div style="display:flex;justify-content:space-between;gap:16px;padding:3px 0;'
+            .($strong ? 'font-weight:700;border-top:1px solid #d1d5db;margin-top:6px;padding-top:8px;' : '')
+            .'"><span>'.e($label).'</span><span>'.e($value).'</span></div>';
+
+        $html = '<div style="text-align:left">'
+            .$row('Ticket sales ('.$s['tickets'].' paid tickets)', Money::format($s['gross_cents'], $c))
+            .$row('Coupon discounts', '- '.Money::format($s['discount_cents'], $c))
+            .$row('Refunds', '- '.Money::format($s['refund_cents'], $c))
+            .$row('Fees (Bookcat and processing)', '- '.Money::format($s['fee_cents'], $c))
+            .$row('Minimum charge top-up (minimum '.Money::format($s['minimum_charge_cents'], $c).')', '- '.Money::format($s['topup_cents'], $c))
+            .$row('Tax (not calculated yet)', Money::format($s['tax_cents'], $c))
+            .$row('Net payable to organizer', Money::format($s['net_cents'], $c), true)
+            .'<div style="margin-top:10px;font-size:0.875em;opacity:0.8">'
+            .e($s['comp_tickets'].' comp tickets. Eligible for payout from '.$s['eligible_on']->format('M j, Y').'.')
+            .'</div>';
+
+        $payout = Payout::where('event_id', $event->id)->first();
+
+        if ($payout) {
+            $html .= '<div style="margin-top:6px;font-size:0.875em;font-weight:600">'
+                .e('Already paid out on '.$payout->paid_on->format('M j, Y').' ('.(Payout::METHODS[$payout->method] ?? $payout->method).', ref '.$payout->reference.').')
+                .'</div>';
+        }
+
+        return new HtmlString($html.'</div>');
     }
 
     /** @return array<int, array{section: string, seats: int, price: float|int|null}> */
