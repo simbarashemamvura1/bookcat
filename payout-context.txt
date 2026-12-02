@@ -1,0 +1,598 @@
+﻿=== SERVICES ===
+CheckoutResult.php
+CheckoutService.php
+EventAdmin.php
+FeeCalculator.php
+HoldResult.php
+OrganizerAdmin.php
+SeatBroadcaster.php
+SeatHoldScripts.php
+SeatHoldService.php
+TicketMailer.php
+=== app\Models\Order.php ===
+<?php
+
+namespace App\Models;
+
+use App\Jobs\SendOrderTickets;
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+
+class Order extends Model
+{
+    public const TYPE_PURCHASE = 'purchase';
+    public const TYPE_COMP = 'comp';
+
+    public const STATUS_PENDING = 'pending_payment';
+    public const STATUS_PAID = 'paid';
+    public const STATUS_CANCELLED = 'cancelled';
+    public const STATUS_PARTIALLY_REFUNDED = 'partially_refunded';
+    public const STATUS_REFUNDED = 'refunded';
+
+    // Only what the buyer types. Type, event, status and money are set server-side.
+    protected $fillable = ['buyer_name', 'buyer_email'];
+
+    protected function casts(): array
+    {
+        return [
+            'paid_at' => 'datetime',
+            'expires_at' => 'datetime',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (Order $order) {
+            $order->reference ??= self::newReference();
+        });
+
+        // A sale is committed the moment an order becomes paid, whichever code path does it
+        // (checkout, a late payment, a free order, later comp orders). The email job is queued
+        // only after the surrounding transaction commits, so a rolled-back sale never sends tickets.
+        static::saved(function (Order $order) {
+            if ($order->status === self::STATUS_PAID && ($order->wasRecentlyCreated || $order->wasChanged('status'))) {
+                DB::afterCommit(fn () => SendOrderTickets::dispatch($order->id));
+            }
+        });
+    }
+
+    /** Lowercased on write, so linking guest orders to an account is a plain equality match. */
+    protected function buyerEmail(): Attribute
+    {
+        return Attribute::make(set: fn (string $value) => strtolower(trim($value)));
+    }
+
+    private static function newReference(): string
+    {
+        $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
+
+        do {
+            $reference = 'BK-';
+            for ($i = 0; $i < 8; $i++) {
+                $reference .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+            }
+        } while (self::where('reference', $reference)->exists());
+
+        return $reference;
+    }
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    public function attendeeAccount(): BelongsTo
+    {
+        return $this->belongsTo(AttendeeAccount::class);
+    }
+
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(Ticket::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    /** Totals always come from the tickets, so an order can never disagree with its own lines. */
+    public function recalculateTotals(): void
+    {
+        $this->forceFill([
+            'subtotal_cents' => (int) $this->tickets()->sum('list_price_cents'),
+            'discount_cents' => (int) $this->tickets()->sum('discount_cents'),
+            'total_cents' => (int) $this->tickets()->sum('price_paid_cents'),
+        ])->save();
+    }
+}
+=== app\Models\Payment.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Payment extends Model
+{
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_SUCCEEDED = 'succeeded';
+    public const STATUS_FAILED = 'failed';
+    public const STATUS_REFUND_PENDING = 'refund_pending';
+    public const STATUS_REFUNDED = 'refunded';
+
+    // Payments are created and changed only by the checkout service, never from a request.
+    protected $fillable = [];
+
+    protected function casts(): array
+    {
+        return ['succeeded_at' => 'datetime'];
+    }
+
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+}
+=== app\Models\Ticket.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
+
+class Ticket extends Model
+{
+    public const KIND_PAID = 'paid';
+    public const KIND_COMP = 'comp';
+
+    // pending = created at checkout, not yet paid. Only 'valid' tickets own a seat
+    // (the partial unique index) and only 'valid' tickets may ever be delivered.
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_VALID = 'valid';
+    public const STATUS_CANCELLED = 'cancelled';
+    public const STATUS_REFUNDED = 'refunded';
+
+    public const ADMISSION_SEATED = 'seated';
+    public const ADMISSION_STANDING = 'standing';
+
+    // Only what the buyer supplies per seat. Seat, prices, fees and status are set server-side.
+    protected $fillable = ['attendee_name', 'attendee_email'];
+
+    protected function casts(): array
+    {
+        return [
+            'is_buyer_seat' => 'boolean',
+            'refunded_at' => 'datetime',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (Ticket $ticket) {
+            $ticket->token ??= Str::random(40);
+        });
+    }
+
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    public function eventSeat(): BelongsTo
+    {
+        return $this->belongsTo(EventSeat::class);
+    }
+
+    /** What the organizer keeps from this ticket: paid minus both fees. */
+    public function getOrganizerNetCentsAttribute(): int
+    {
+        return $this->price_paid_cents - $this->bookcat_fee_cents - $this->processing_fee_cents;
+    }
+}
+=== app\Models\Coupon.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
+
+class Coupon extends Model
+{
+    public const TYPE_FLAT = 'flat';
+    public const TYPE_PERCENT = 'percent';
+    public const USAGE_ONE_TIME = 'one_time';
+    public const USAGE_MULTIPLE = 'multiple_time';
+
+    // Event, creator, counters and active flag are set server-side only.
+    protected $fillable = ['code', 'discount_type', 'discount_value', 'usage_type', 'max_redemptions', 'expires_at'];
+
+    protected function casts(): array
+    {
+        return [
+            'active' => 'boolean',
+            'expires_at' => 'datetime',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (Coupon $coupon) {
+            if ($coupon->usage_type === self::USAGE_ONE_TIME) {
+                $coupon->max_redemptions = 1;
+            }
+        });
+    }
+
+    protected function code(): Attribute
+    {
+        return Attribute::make(set: fn (string $value) => strtoupper(trim($value)));
+    }
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    /** Ownership check (roles matrix 0b): an organizer only ever sees coupons on their own events. */
+    public function scopeOwnedBy(Builder $query, Organizer $organizer): Builder
+    {
+        return $query->whereHas('event', fn ($q) => $q->where('organizer_id', $organizer->id));
+    }
+
+    /**
+     * Atomically use up one redemption. Done in a single UPDATE so two buyers racing for the
+     * last use of a one-time coupon can never both succeed.
+     */
+    public function claim(): bool
+    {
+        $claimed = DB::table('coupons')
+            ->where('id', $this->id)
+            ->where('active', true)
+            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn ($q) => $q->whereNull('max_redemptions')->orWhereColumn('redemptions_count', '<', 'max_redemptions'))
+            ->increment('redemptions_count');
+
+        if ($claimed === 1) {
+            $this->refresh();
+        }
+
+        return $claimed === 1;
+    }
+
+    /** Give a redemption back (payment failed or the hold expired). */
+    public function release(): void
+    {
+        DB::table('coupons')
+            ->where('id', $this->id)
+            ->where('redemptions_count', '>', 0)
+            ->decrement('redemptions_count');
+
+        $this->refresh();
+    }
+}
+=== app\Models\Organizer.php ===
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Organizer extends Model
+{
+    public const STATUS_PENDING = 'pending_review';
+    public const STATUS_CHANGES_REQUESTED = 'changes_requested';
+    public const STATUS_APPROVED = 'approved';
+    public const STATUS_REJECTED = 'rejected';
+
+    // Review fields, origin and flags are NOT mass-assignable: only server-side
+    // admin actions may set them, never a request payload.
+    protected $fillable = ['business_name', 'slug', 'bio', 'logo_path', 'contact_phone'];
+
+    protected function casts(): array
+    {
+        return [
+            'reviewed_at' => 'datetime',
+            'flagged_at' => 'datetime',
+        ];
+    }
+
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(BusinessAccount::class, 'business_account_id');
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(OrganizerDocument::class);
+    }
+
+    public function isApproved(): bool
+    {
+        return $this->application_status === self::STATUS_APPROVED;
+    }
+}
+=== config\bookcat.php ===
+<?php
+
+return [
+    // Default financial terms, copied onto each event when it is created.
+    // Money is in cents; percentages are basis points (250 = 2.5%).
+    // A currency with no schedule here cannot be used for new events until its
+    // fees are decided (open multi-currency question). Platform Settings (#46a)
+    // will later override these from the database.
+    'fees' => [
+        'CAD' => [
+            'creation_fee_cents' => 10000,      // CAD 100.00
+            'ticket_fee_flat_cents' => 150,     // CAD 1.50 per paid ticket
+            'ticket_fee_bps' => 250,            // 2.5%
+            'processing_fee_bps' => 300,        // 3%
+            'minimum_charge_cents' => 50000,    // CAD 500.00
+            'payout_delay_business_days' => 5,
+        ],
+    ],
+
+    // Seat holds. Minutes may be decimals so tests can use seconds.
+    // The window is clamped to the 10-20 minute band from the MVP scope;
+    // Platform Settings (#46a) will later override 'minutes' from the database.
+    'holds' => [
+        'minutes' => 15,
+        'min_minutes' => 10,
+        'max_minutes' => 20,
+        'payment_grace_minutes' => 5, // time guaranteed once the buyer presses Pay
+        'max_seats' => 8,             // per cart (the spec is silent, so this is my default)
+    ],
+
+    // 'fake' is for local development only; the app refuses to use it in production.
+    'payments' => [
+        'driver' => env('PAYMENTS_DRIVER', 'fake'),
+    ],
+];
+=== database\migrations\2026_10_16_030237_create_coupons_table.php ===
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('coupons', function (Blueprint $table) {
+            $table->id();
+
+            // A coupon belongs to one event, so ownership is event.organizer_id (roles matrix 0b).
+            $table->foreignId('event_id')->constrained('events');
+            $table->foreignId('created_by')->constrained('business_accounts'); // organizer or admin
+
+            $table->string('code', 32);                    // stored uppercase
+            $table->string('discount_type');               // flat | percent
+            $table->unsignedInteger('discount_value');     // flat = cents off EACH ticket; percent = basis points (1500 = 15%)
+            $table->string('usage_type');                  // one_time | multiple_time
+            $table->unsignedInteger('max_redemptions')->nullable(); // one_time forces 1; null = unlimited
+            $table->unsignedInteger('redemptions_count')->default(0);
+            $table->boolean('active')->default(true);
+            $table->timestamp('expires_at')->nullable();
+            $table->timestamps();
+
+            $table->unique(['event_id', 'code']);
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('coupons');
+    }
+};
+=== database\migrations\2026_10_16_030238_create_orders_table.php ===
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('orders', function (Blueprint $table) {
+            $table->id();
+            $table->string('reference', 16)->unique();     // public order number, e.g. BK-7F3K9Q2M
+            $table->string('type')->default('purchase');    // purchase | comp (organizer-issued)
+
+            $table->foreignId('event_id')->constrained('events');
+            $table->foreignId('attendee_account_id')->nullable()->constrained('attendee_accounts')->nullOnDelete();
+            $table->foreignId('issued_by')->nullable()->constrained('business_accounts')->nullOnDelete(); // comp orders
+
+            // Always stored, even for members, so guest orders can be linked later by verified email.
+            $table->string('buyer_name');
+            $table->string('buyer_email')->index();
+
+            $table->string('currency', 3);
+            $table->unsignedInteger('subtotal_cents')->default(0);  // sum of ticket list prices
+            $table->unsignedInteger('discount_cents')->default(0);  // sum of per-ticket coupon discounts
+            $table->unsignedInteger('total_cents')->default(0);     // what the buyer pays (fees are absorbed by the organizer)
+            $table->foreignId('coupon_id')->nullable()->constrained('coupons')->nullOnDelete();
+
+            $table->string('status')->default('pending_payment'); // pending_payment | paid | cancelled | partially_refunded | refunded
+            $table->timestamp('paid_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['event_id', 'status']);
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('orders');
+    }
+};
+=== database\migrations\2026_10_16_030241_create_tickets_table.php ===
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('tickets', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('order_id')->constrained('orders');
+            $table->foreignId('event_id')->constrained('events');
+
+            // Nullable by design (decision log): standing admission may add tickets with no seat later.
+            $table->foreignId('event_seat_id')->nullable()->constrained('event_seats');
+            $table->string('admission_type')->default('seated'); // seated | standing
+
+            $table->string('token', 64)->unique();   // what the QR encodes: unguessable, never a sequential id
+            $table->string('kind');                  // paid | comp
+            $table->string('status')->default('valid'); // valid | refunded
+
+            // One entry per ticket: the buyer's own seat and every Additional Attendee
+            $table->string('attendee_name');
+            $table->string('attendee_email')->nullable();
+            $table->boolean('is_buyer_seat')->default(false);
+
+            // Money snapshot taken at purchase time, so later fee overrides never rewrite history.
+            $table->unsignedInteger('list_price_cents');
+            $table->unsignedInteger('discount_cents')->default(0);
+            $table->unsignedInteger('price_paid_cents');    // list - discount
+            $table->unsignedInteger('bookcat_fee_cents');
+            $table->unsignedInteger('processing_fee_cents');
+
+            $table->timestamp('refunded_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['event_id', 'status']);
+        });
+
+        // The database-level backstop against double-booking: a seat can have at most one VALID
+        // ticket, even if the Redis hold layer fails. A refunded ticket frees the seat for resale.
+        DB::statement("CREATE UNIQUE INDEX tickets_event_seat_active_unique ON tickets (event_seat_id) WHERE status = 'valid'");
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('tickets');
+    }
+};
+=== database\migrations\2026_10_18_031433_create_payments_table.php ===
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('payments', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('order_id')->constrained('orders');
+            $table->string('provider', 32);                  // fake | stripe
+            $table->string('provider_reference')->unique();  // payment intent id; also the webhook idempotency key
+            $table->unsignedInteger('amount_cents');
+            $table->string('currency', 3);
+            $table->string('status')->default('pending');    // pending | succeeded | failed | refund_pending | refunded
+            $table->unsignedInteger('refunded_cents')->default(0);
+            $table->string('refund_reason')->nullable();
+            $table->string('failure_reason')->nullable();
+            $table->timestamp('succeeded_at')->nullable();
+            $table->timestamps();
+
+            $table->index('order_id');
+            $table->index('status');
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('payments');
+    }
+};
+=== database\migrations\2026_10_18_031434_add_checkout_columns_to_orders_table.php ===
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::table('orders', function (Blueprint $table) {
+            $table->timestamp('expires_at')->nullable()->index();        // end of the payment window; pending orders past it get cancelled
+            $table->string('cart_token_hash', 64)->nullable()->index();  // sha256 of the hold token, never the token itself
+        });
+
+        // At most one pending order per cart, even if two requests race.
+        DB::statement("CREATE UNIQUE INDEX orders_cart_pending_unique ON orders (cart_token_hash) WHERE status = 'pending_payment'");
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::table('orders', function (Blueprint $table) {
+            $table->dropColumn(['expires_at', 'cart_token_hash']);
+        });
+    }
+};
