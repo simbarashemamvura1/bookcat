@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\EventSeat;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\TaxRate;
 use App\Models\Ticket;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -77,6 +78,19 @@ class CheckoutService
             }
         }
 
+        // Tax comes from the venue's province or state. A paid event with no rate must never be
+        // sold with no tax, so checkout refuses to start instead.
+        $taxRate = null;
+        if (! $event->is_free) {
+            $taxRate = TaxRate::forVenue($event->venue);
+
+            if ($taxRate === null) {
+                report(new RuntimeException('No tax rate for event '.$event->id.' (venue region: '.($event->venue?->region ?? 'none').').'));
+
+                return CheckoutResult::fail('tax_unavailable');
+            }
+        }
+
         $hold = $this->holds->beginPayment($event, $token);
         if (! $hold->ok) {
             return CheckoutResult::fail($hold->reason, $hold->conflicts);
@@ -88,7 +102,7 @@ class CheckoutService
         }
 
         try {
-            $outcome = DB::transaction(function () use ($event, $hold, $people, $own, $email, $coupon, $account, $hash, $terms) {
+            $outcome = DB::transaction(function () use ($event, $hold, $people, $own, $email, $coupon, $account, $hash, $terms, $taxRate) {
                 $seats = $event->seats()->whereIn('seat_key', $hold->seats)->get()->keyBy('seat_key');
 
                 if ($seats->count() !== count($hold->seats) || $seats->contains(fn (EventSeat $seat) => $seat->price_cents === null)) {
@@ -101,6 +115,8 @@ class CheckoutService
                     return 'coupon_unavailable';
                 }
 
+                $ratePpm = (int) $taxRate?->rate_ppm;
+
                 $order = new Order(['buyer_name' => $people[$own]['name'], 'buyer_email' => $email]);
                 $order->forceFill([
                     'type' => Order::TYPE_PURCHASE,
@@ -111,6 +127,7 @@ class CheckoutService
                     'status' => Order::STATUS_PENDING,
                     'expires_at' => Carbon::createFromTimestampMs($hold->expiresAtMs),
                     'cart_token_hash' => $hash,
+                    'tax_label' => $taxRate?->displayLabel(),
                 ])->save();
 
                 foreach ($hold->seats as $seatKey) {
@@ -119,6 +136,7 @@ class CheckoutService
                     $discount = FeeCalculator::discountFor($coupon, $list); // coupons apply per ticket
                     $paid = $list - $discount;
                     $fees = FeeCalculator::feesFor($terms, Ticket::KIND_PAID, $paid);
+                    $tax = TaxRate::taxFor($paid, $ratePpm); // on the price actually paid
 
                     $ticket = new Ticket([
                         'attendee_name' => $people[$seatKey]['name'],
@@ -134,6 +152,8 @@ class CheckoutService
                         'list_price_cents' => $list,
                         'discount_cents' => $discount,
                         'price_paid_cents' => $paid,
+                        'tax_rate_ppm' => $ratePpm,
+                        'tax_cents' => $tax,
                         ...$fees,
                     ])->save();
                 }

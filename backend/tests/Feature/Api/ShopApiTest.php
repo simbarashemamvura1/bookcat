@@ -234,7 +234,8 @@ class ShopApiTest extends TestCase
             ->assertJsonPath('order.status', 'pending_payment')
             ->assertJsonPath('order.subtotalCents', 8000)
             ->assertJsonPath('order.discountCents', 2000) // CAD 10 off EACH ticket
-            ->assertJsonPath('order.totalCents', 6000)
+            ->assertJsonPath('order.taxCents', 780) // 13% HST on 60.00
+            ->assertJsonPath('order.totalCents', 6780) // 60.00 after the coupon, plus tax
             ->assertJsonPath('payment.status', 'pending');
 
         $reference = $start->json('order.reference');

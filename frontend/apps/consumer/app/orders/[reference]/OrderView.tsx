@@ -77,6 +77,7 @@ export default function OrderView({ reference }: { reference: string }) {
         {order.status === 'paid' && (
           <p className="mt-2 text-sm">
             Paid: <strong>{formatMoney(order.totalCents, order.currency)}</strong>
+            {order.taxCents > 0 && ` (includes ${formatMoney(order.taxCents, order.currency)} ${order.taxLabel ?? 'tax'})`}
             {order.discountCents > 0 && ` (you saved ${formatMoney(order.discountCents, order.currency)})`}
           </p>
         )}

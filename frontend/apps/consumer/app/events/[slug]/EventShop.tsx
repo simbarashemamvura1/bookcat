@@ -413,7 +413,7 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
         {loaded ? (
           <SeatMap seats={displaySeats} currency={event.currency} pendingKeys={pending} locked={locked} onToggle={toggleSeat} />
         ) : (
-          <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500">Loading seats…</div>
+          <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-sm text-neutral-500">Loading seats...</div>
         )}
 
         {loaded && (
@@ -430,7 +430,7 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
           </p>
         )}
 
-        {leaving && <p className="text-sm">Taking you to your tickets…</p>}
+        {leaving && <p className="text-sm">Taking you to your tickets...</p>}
 
         {!leaving && step === 'pick' && cart.state === 'paying' && (
           <div className="space-y-3 text-sm">
@@ -466,7 +466,7 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
                   <span>Subtotal</span>
                   <span>{formatMoney(subtotal, event.currency)}</span>
                 </p>
-                <p className="mt-1 text-xs text-neutral-500">Discount codes are applied at the next step.</p>
+                <p className="mt-1 text-xs text-neutral-500">Discount codes and tax are applied at the next step.</p>
 
                 {remainingMs !== null && loaded && (
                   <p className={`mt-3 text-sm ${low ? 'font-semibold text-red-600' : 'text-neutral-600'}`}>
@@ -511,7 +511,13 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
               {order.discountCents > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <dt>Discount</dt>
-                  <dd>−{formatMoney(order.discountCents, order.currency)}</dd>
+                  <dd>-{formatMoney(order.discountCents, order.currency)}</dd>
+                </div>
+              )}
+              {order.taxCents > 0 && (
+                <div className="flex justify-between">
+                  <dt>{order.taxLabel ?? 'Tax'}</dt>
+                  <dd>{formatMoney(order.taxCents, order.currency)}</dd>
                 </div>
               )}
               <div className="flex justify-between border-t border-neutral-200 pt-2 text-base font-semibold">
@@ -530,7 +536,7 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
               <div className="mt-4 space-y-2 rounded-lg border border-dashed border-neutral-300 p-3">
                 <p className="text-xs text-neutral-500">Development only: no real payment is taken.</p>
                 <button type="button" onClick={() => simulate('pay')} disabled={busy} className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
-                  {busy ? 'Please wait…' : 'Simulate successful payment'}
+                  {busy ? 'Please wait...' : 'Simulate successful payment'}
                 </button>
                 <button type="button" onClick={() => simulate('fail')} disabled={busy} className="w-full rounded-lg border border-neutral-300 px-4 py-2 text-sm hover:bg-neutral-100 disabled:opacity-50">
                   Simulate declined payment

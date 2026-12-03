@@ -53,6 +53,8 @@ export type Order = {
   currency: string;
   subtotalCents: number;
   discountCents: number;
+  taxCents: number;
+  taxLabel: string | null;
   totalCents: number;
   expiresAtMs: number | null;
   tickets?: OrderTicket[];

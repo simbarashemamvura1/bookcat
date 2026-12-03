@@ -4,7 +4,6 @@ namespace App\Filament\Resources\Events\Schemas;
 
 use App\Models\FloorPlan;
 use App\Models\Organizer;
-use Closure;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -30,7 +29,10 @@ class EventForm
                             ->searchable()
                             ->live()
                             ->options(fn (string $operation): array => self::organizerOptions($operation))
-                            ->afterStateUpdated(fn (Set $set) => $set('floor_plan_id', null))
+                            ->afterStateUpdated(function (Set $set): void {
+                                $set('floor_plan_id', null);
+                                $set('currency', null);
+                            })
                             ->disabled(fn (string $operation): bool => $operation === 'edit'),
                         Select::make('floor_plan_id')
                             ->label('Floor plan')
@@ -38,6 +40,7 @@ class EventForm
                             ->searchable()
                             ->live()
                             ->options(fn (Get $get): array => self::floorPlanOptions($get('organizer_id')))
+                            ->afterStateUpdated(fn (Set $set, mixed $state) => $set('currency', self::currencyFor($state)))
                             ->helperText('Ready templates, plus any custom plan built for this organizer.')
                             ->disabled(fn (string $operation): bool => $operation === 'edit'),
                     ])
@@ -47,16 +50,12 @@ class EventForm
                     ->schema([
                         TextInput::make('title')->required()->maxLength(255)->columnSpanFull(),
                         TextInput::make('category')->maxLength(100),
-                        Select::make('currency')
-                            ->options(['CAD' => 'CAD', 'USD' => 'USD'])
-                            ->default('CAD')
-                            ->required()
-                            ->disabled(fn (string $operation): bool => $operation === 'edit')
-                            ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
-                                if (! config("bookcat.fees.{$value}")) {
-                                    $fail("No fee schedule is set up for {$value} yet.");
-                                }
-                            }),
+                        TextInput::make('currency')
+                            ->label('Currency')
+                            ->disabled()
+                            ->dehydrated(false)
+                            ->placeholder('Set by the venue')
+                            ->helperText('Canadian venues sell in CAD and US venues in USD.'),
                         DateTimePicker::make('starts_at')
                             ->label('Starts')
                             ->required()
@@ -111,8 +110,17 @@ class EventForm
         return FloorPlan::selectableBy($organizer)
             ->with('venue')
             ->get()
-            ->mapWithKeys(fn (FloorPlan $plan) => [$plan->id => ($plan->venue?->name ?? 'Venue').' — '.$plan->name])
+            ->mapWithKeys(fn (FloorPlan $plan) => [$plan->id => ($plan->venue?->name ?? 'Venue').' - '.$plan->name])
             ->all();
+    }
+
+    private static function currencyFor(mixed $floorPlanId): ?string
+    {
+        if (! $floorPlanId) {
+            return null;
+        }
+
+        return FloorPlan::with('venue')->find($floorPlanId)?->venue?->currency();
     }
 
     private static function venueTimezone(mixed $floorPlanId): string

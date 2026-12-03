@@ -49,7 +49,7 @@ class CheckoutController extends Controller
         }
 
         return response()->json([
-            'order' => $this->orderPayload($result->order),
+            'order' => $this->withTax($this->orderPayload($result->order), $result->order),
             'payment' => $result->payment
                 ? ['provider' => $result->payment->provider, 'status' => $result->payment->status]
                 : null,
@@ -83,7 +83,21 @@ class CheckoutController extends Controller
             $holds->release($order->event, $token);
         }
 
-        return response()->json(['order' => $this->orderPayload($order->refresh(), true)])
+        $order->refresh();
+
+        return response()->json(['order' => $this->withTax($this->orderPayload($order, true), $order)])
             ->header('Cache-Control', 'no-store');
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withTax(array $payload, Order $order): array
+    {
+        return array_merge($payload, [
+            'taxCents' => (int) $order->tax_cents,
+            'taxLabel' => $order->tax_label,
+        ]);
     }
 }

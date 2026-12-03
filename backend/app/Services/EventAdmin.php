@@ -7,6 +7,7 @@ use App\Models\Event;
 use App\Models\EventFinancialTerms;
 use App\Models\FloorPlan;
 use App\Models\Organizer;
+use App\Models\TaxRate;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Arr;
@@ -19,7 +20,9 @@ use Illuminate\Support\Facades\DB;
 class EventAdmin
 {
     /**
-     * @param array{organizer_id: int, floor_plan_id: int, title: string, description?: ?string, category?: ?string, restrictions?: ?string, refund_policy?: ?string, starts_at: mixed, ends_at?: mixed, currency: string, is_free?: bool} $data
+     * The currency is not an input: it comes from the venue's country.
+     *
+     * @param array{organizer_id: int, floor_plan_id: int, title: string, description?: ?string, category?: ?string, restrictions?: ?string, refund_policy?: ?string, starts_at: mixed, ends_at?: mixed, is_free?: bool} $data
      */
     public function create(BusinessAccount $admin, array $data): Event
     {
@@ -41,10 +44,10 @@ class EventAdmin
             throw new DomainException('That floor plan is not available to this organizer, or it is not ready yet.');
         }
 
-        $currency = strtoupper((string) ($data['currency'] ?? ''));
+        $currency = $plan->venue?->currency();
 
-        if (! in_array($currency, ['CAD', 'USD'], true)) {
-            throw new DomainException('Choose CAD or USD.');
+        if ($currency === null) {
+            throw new DomainException('This venue is not in Canada or the United States, so its currency cannot be set.');
         }
 
         if (! config("bookcat.fees.{$currency}")) {
@@ -373,6 +376,14 @@ class EventAdmin
 
         if (! $event->isActivated()) {
             $missing[] = 'activation';
+        }
+
+        // A paid event cannot be sold without knowing its tax. Free events charge none.
+        if (! $event->is_free && TaxRate::forVenue($event->venue) === null) {
+            $venue = $event->venue;
+            $where = trim(($venue?->country ?? '').' '.($venue?->region ?? ''));
+
+            $missing[] = 'a tax rate for '.($where !== '' ? $where : 'its venue').' (add it under Tax rates)';
         }
 
         return $missing;

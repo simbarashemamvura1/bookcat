@@ -27,6 +27,8 @@ export function describeError(e: unknown): string {
       return 'Your seats changed. Please review them and try again.';
     case 'payment_unavailable':
       return 'Payments are unavailable right now. Please try again shortly.';
+    case 'tax_unavailable':
+      return 'Checkout is not available for this event right now. Please try again later.';
     case 'invalid_seats':
       return 'That seat does not exist.';
     case 'coupon_invalid':

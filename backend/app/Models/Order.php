@@ -95,10 +95,16 @@ class Order extends Model
     /** Totals always come from the tickets, so an order can never disagree with its own lines. */
     public function recalculateTotals(): void
     {
+        $tickets = $this->tickets()->get(['list_price_cents', 'discount_cents', 'price_paid_cents', 'tax_cents']);
+
+        $tax = (int) $tickets->sum('tax_cents');
+
         $this->forceFill([
-            'subtotal_cents' => (int) $this->tickets()->sum('list_price_cents'),
-            'discount_cents' => (int) $this->tickets()->sum('discount_cents'),
-            'total_cents' => (int) $this->tickets()->sum('price_paid_cents'),
+            'subtotal_cents' => (int) $tickets->sum('list_price_cents'),
+            'discount_cents' => (int) $tickets->sum('discount_cents'),
+            'tax_cents' => $tax,
+            // What the buyer pays: ticket prices after coupons, plus tax. Fees are absorbed by the organizer.
+            'total_cents' => (int) $tickets->sum('price_paid_cents') + $tax,
         ])->save();
     }
 }

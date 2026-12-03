@@ -34,4 +34,14 @@ class Venue extends Model
     {
         return $this->owner_organizer_id === null;
     }
+
+    /** Events at this venue are sold in the currency of its country. Null for anywhere else. */
+    public function currency(): ?string
+    {
+        return match (strtoupper((string) $this->country)) {
+            'CA' => 'CAD',
+            'US' => 'USD',
+            default => null,
+        };
+    }
 }

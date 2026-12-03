@@ -8,6 +8,7 @@ use App\Models\FloorPlan;
 use App\Models\FloorPlanSeat;
 use App\Models\Organizer;
 use App\Models\Permission;
+use App\Models\TaxRate;
 use App\Models\Venue;
 use App\Services\EventAdmin;
 use App\Services\OrganizerAdmin;
@@ -85,14 +86,18 @@ class EventAdminTest extends TestCase
         ]);
     }
 
-    /** A ready floor plan with 3 ORCH seats and 2 BALC seats. */
-    private function plan(?Organizer $owner = null, string $status = FloorPlan::STATUS_READY): FloorPlan
-    {
+    /** A ready floor plan with 3 ORCH seats and 2 BALC seats. The venue is in Ontario unless told otherwise. */
+    private function plan(
+        ?Organizer $owner = null,
+        string $status = FloorPlan::STATUS_READY,
+        string $country = 'CA',
+        string $region = 'ON',
+    ): FloorPlan {
         $super = $this->superAdmin();
 
         $venue = new Venue([
             'name' => 'Test Hall', 'address_line' => '1 Main St', 'city' => 'Windsor',
-            'region' => 'ON', 'country' => 'CA', 'postal_code' => 'N9A 1A1', 'timezone' => 'America/Toronto',
+            'region' => $region, 'country' => $country, 'postal_code' => 'N9A 1A1', 'timezone' => 'America/Toronto',
         ]);
         $venue->forceFill(['created_by' => $super->id, 'status' => Venue::STATUS_APPROVED])->save();
 
@@ -121,6 +126,7 @@ class EventAdminTest extends TestCase
         return $plan;
     }
 
+    /** No currency here: it comes from the venue. */
     private function eventData(Organizer $organizer, FloorPlan $plan, array $overrides = []): array
     {
         return array_merge([
@@ -130,7 +136,6 @@ class EventAdminTest extends TestCase
             'description' => 'A show.',
             'category' => 'Entertaining',
             'starts_at' => now()->addMonths(2),
-            'currency' => 'CAD',
             'is_free' => false,
         ], $overrides);
     }
@@ -191,6 +196,7 @@ class EventAdminTest extends TestCase
         $this->assertSame(Event::REVIEW_DRAFT, $event->review_status);
         $this->assertSame($this->superAdmin()->id, $event->created_by);
         $this->assertNotEmpty($event->slug);
+        $this->assertSame('CAD', $event->currency);
         $this->assertSame(5, $event->seats()->count());
         $this->assertSame(5, $event->seats()->whereNull('price_cents')->count());
         $this->assertEquals(config('bookcat.fees.CAD.ticket_fee_bps'), $event->financialTerms->ticket_fee_bps);
@@ -228,19 +234,90 @@ class EventAdminTest extends TestCase
         $this->assertSame(0, Event::count());
     }
 
+    public function test_the_currency_follows_the_venue_country(): void
+    {
+        $service = app(EventAdmin::class);
+        $super = $this->superAdmin();
+        $organizer = $this->organizer();
+
+        $canadian = $service->create($super, $this->eventData($organizer, $this->plan()));
+        $american = $service->create($super, $this->eventData($organizer, $this->plan(null, FloorPlan::STATUS_READY, 'US', 'NY')));
+
+        $this->assertSame('CAD', $canadian->currency);
+        $this->assertSame('USD', $american->currency);
+
+        // The USD event copies the USD fee schedule, not the CAD one.
+        $this->assertSame(125, (int) $american->financialTerms->ticket_fee_flat_cents);
+        $this->assertSame(150, (int) $canadian->financialTerms->ticket_fee_flat_cents);
+
+        // A currency in the request is ignored: the venue decides.
+        $forced = $service->create($super, $this->eventData($organizer, $this->plan(), ['currency' => 'USD']));
+        $this->assertSame('CAD', $forced->currency);
+    }
+
+    public function test_a_venue_outside_canada_and_the_us_is_refused(): void
+    {
+        $organizer = $this->organizer();
+        $plan = $this->plan(null, FloorPlan::STATUS_READY, 'MX', 'CDMX');
+
+        $this->assertRefused(fn () => app(EventAdmin::class)->create(
+            $this->superAdmin(),
+            $this->eventData($organizer, $plan),
+        ));
+
+        $this->assertSame(0, Event::count());
+    }
+
     public function test_usd_is_refused_until_a_fee_schedule_exists(): void
     {
         config(['bookcat.fees.USD' => null]);
 
         $organizer = $this->organizer();
-        $plan = $this->plan();
+        $plan = $this->plan(null, FloorPlan::STATUS_READY, 'US', 'NY');
 
         $this->assertRefused(fn () => app(EventAdmin::class)->create(
             $this->superAdmin(),
-            $this->eventData($organizer, $plan, ['currency' => 'USD']),
+            $this->eventData($organizer, $plan),
         ));
 
         $this->assertSame(0, Event::count());
+    }
+
+    public function test_a_paid_event_cannot_go_public_without_a_tax_rate(): void
+    {
+        $service = app(EventAdmin::class);
+        $super = $this->superAdmin();
+        $event = $this->priced($this->drafted());
+
+        $service->approve($event, $super);
+        $service->markCreationFeePaid($event, $super);
+        $service->activate($event, $super);
+
+        TaxRate::where('country', 'CA')->where('region', 'ON')->delete();
+
+        $this->assertRefused(fn () => $service->makePublic($event, $super));
+        $this->assertNull($event->refresh()->made_public_at);
+
+        TaxRate::create(['country' => 'CA', 'region' => 'ON', 'label' => 'HST', 'rate_ppm' => 130000]);
+
+        $service->makePublic($event, $super);
+        $this->assertNotNull($event->refresh()->made_public_at);
+    }
+
+    public function test_a_free_event_needs_no_tax_rate(): void
+    {
+        $service = app(EventAdmin::class);
+        $super = $this->superAdmin();
+        $event = $this->drafted(['is_free' => true]);
+
+        $service->setSectionPrices($event, $super, [['section' => 'ORCH', 'cents' => 0], ['section' => 'BALC', 'cents' => 0]]);
+        $service->approve($event, $super);
+        $service->activate($event, $super); // free events pay no creation fee
+
+        TaxRate::where('country', 'CA')->where('region', 'ON')->delete();
+
+        $service->makePublic($event, $super);
+        $this->assertNotNull($event->refresh()->made_public_at);
     }
 
     public function test_approval_needs_every_seat_priced_and_then_locks_the_layout(): void
