@@ -73,6 +73,22 @@ export type CheckoutResponse = {
 
 export type DevResult = { result: string; orderStatus: string | null };
 
+/** One ticket opened from its emailed link. A refunded ticket has no QR token. */
+export type TicketInfo = {
+  status: 'valid' | 'refunded';
+  token: string | null;
+  attendeeName: string;
+  seat: string | null;
+  event: {
+    title: string;
+    startsAt: string | null;
+    endsAt: string | null;
+    timezone: string;
+    organizer: string | null;
+    venue: { name: string; addressLine: string; city: string; region: string } | null;
+  };
+};
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -137,6 +153,11 @@ export const api = {
     request<CheckoutResponse>(`/events/${enc(slug)}/checkout`, { method: 'POST', body: json(body) }),
   abort: (slug: string) => request<CartState>(`/events/${enc(slug)}/checkout/abort`, { method: 'POST' }),
   order: (reference: string) => request<{ order: Order }>(`/orders/${enc(reference)}`).then((r) => r.order),
+
+  // A ticket opened from its emailed link: the token in the URL is the only key.
+  ticket: (token: string) => request<{ ticket: TicketInfo }>(`/tickets/${enc(token)}`).then((r) => r.ticket),
+  // "Find my tickets": the answer is always the same, whether or not the address has tickets.
+  findTickets: (email: string) => request<{ status: string }>('/tickets/lookup', { method: 'POST', body: json({ email }) }),
 
   // Local development only: these routes exist only on a local Laravel with the fake payment provider.
   devPay: (reference: string) => request<DevResult>(`/dev/orders/${enc(reference)}/pay`, { method: 'POST' }),

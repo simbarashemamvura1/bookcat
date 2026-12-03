@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CheckoutController;
 use App\Http\Controllers\Api\DevPaymentController;
 use App\Http\Controllers\Api\EventController;
+use App\Http\Controllers\Api\TicketController;
 use App\Http\Middleware\CartToken;
 use App\Http\Middleware\JsonApi;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,15 @@ Route::prefix('v1')->middleware(JsonApi::class)->group(function () {
 
     Route::get('orders/{reference}', [CheckoutController::class, 'order'])
         ->middleware(['throttle:orders', CartToken::class.':read']);
+
+    // A ticket opened from its emailed link. The unguessable token in the URL is the only key,
+    // so no cookie is needed and any device can open it.
+    Route::get('tickets/{token}', [TicketController::class, 'show'])
+        ->middleware('throttle:ticket-view');
+
+    // "Find my tickets": always answers the same, whether or not the address has tickets.
+    Route::post('tickets/lookup', [TicketController::class, 'lookup'])
+        ->middleware('throttle:ticket-lookup');
 
     // Stand-in for the payment webhook. These routes do not exist anywhere but local development.
     if (app()->environment('local') && config('bookcat.payments.driver') === 'fake') {

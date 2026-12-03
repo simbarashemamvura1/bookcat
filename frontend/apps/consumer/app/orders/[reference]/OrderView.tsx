@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError, type Order } from '@/lib/api';
@@ -44,13 +45,20 @@ export default function OrderView({ reference }: { reference: string }) {
   const card = 'rounded-xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-sm';
 
   if (view === 'loading') {
-    return <p className={card}>Loading your order…</p>;
+    return <p className={card}>Loading your order...</p>;
   }
   if (view === 'missing') {
     return (
       <div className={card}>
         <h1 className="text-xl font-semibold">We can&apos;t show this order here</h1>
         <p className="mt-2 text-sm text-neutral-600">This page only works in the browser that was used to buy the tickets.</p>
+        <p className="mt-2 text-sm text-neutral-600">
+          Using a different device?{' '}
+          <Link href="/find-tickets" className="font-medium text-neutral-900 underline">
+            Find my tickets
+          </Link>{' '}
+          and we will email you links to them.
+        </p>
       </div>
     );
   }
@@ -64,7 +72,7 @@ export default function OrderView({ reference }: { reference: string }) {
         <p className="text-sm text-neutral-500">Order</p>
         <h1 className="text-2xl font-bold">{order.reference}</h1>
 
-        {order.status === 'pending_payment' && <p className="mt-2 text-sm">Waiting for your payment to be confirmed…</p>}
+        {order.status === 'pending_payment' && <p className="mt-2 text-sm">Waiting for your payment to be confirmed...</p>}
         {order.status === 'cancelled' && <p className="mt-2 text-sm">This order was cancelled and your seats were released.</p>}
         {order.status === 'paid' && (
           <p className="mt-2 text-sm">

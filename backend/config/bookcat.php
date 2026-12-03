@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // Where buyers open their tickets. Emails link to {frontend_url}/tickets/{token}.
+    'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
+
     // Default financial terms, copied onto each event when it is created.
     // Money is in cents; percentages are basis points (250 = 2.5%).
     // A currency with no schedule here cannot be used for new events until its

@@ -20,6 +20,7 @@ A ticket was booked for you.
 Ticket {{ $i + 1 }}: {{ $row['name'] }}
 {{ $row['seat'] }}
 Ticket code: {{ $row['token'] }}
+Open this ticket online: {{ rtrim((string) config('bookcat.frontend_url'), '/') }}/tickets/{{ $row['token'] }}
 
 @endforeach
 Open the HTML version of this email to see the QR codes to show at the entrance.

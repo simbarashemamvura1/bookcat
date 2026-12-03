@@ -51,6 +51,16 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(90)->by($this->cartKey($request)),
             Limit::perMinute(240)->by('ip:'.$request->ip()),
         ]);
+
+        // Opening a ticket link: guessing tokens is hopeless, so this only stops hammering.
+        RateLimiter::for('ticket-view', fn (Request $request) => Limit::perMinute(60)->by('ip:'.$request->ip()));
+
+        // "Find my tickets" sends email, so it is tight: per address AND per visitor.
+        // The limits apply the same whether or not the address has tickets, so they reveal nothing.
+        RateLimiter::for('ticket-lookup', fn (Request $request) => [
+            Limit::perHour(3)->by('lookup-email:'.sha1(strtolower(trim((string) $request->json('email'))))),
+            Limit::perHour(10)->by('lookup-ip:'.$request->ip()),
+        ]);
     }
 
     private function cartKey(Request $request): string

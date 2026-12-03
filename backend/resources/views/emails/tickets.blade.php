@@ -37,6 +37,9 @@
                                  width="220" height="220" alt="Ticket QR code {{ $i + 1 }}"
                                  style="display:block;margin:0 auto;width:220px;height:220px;">
                             <p style="margin:10px 0 0 0;font-size:12px;color:#71717a;">Show this code at the entrance.</p>
+                            <p style="margin:8px 0 0 0;font-size:13px;">
+                                <a href="{{ rtrim((string) config('bookcat.frontend_url'), '/') }}/tickets/{{ $row['token'] }}" style="color:#2563eb;">Open this ticket online</a>
+                            </p>
                         </td>
                     </tr>
                 @endforeach
