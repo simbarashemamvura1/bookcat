@@ -23,7 +23,11 @@
                         <p style="margin:0 0 4px 0;font-size:18px;font-weight:bold;">{{ $eventTitle }}</p>
                         @if($when)<p style="margin:0;font-size:15px;">{{ $when }}</p>@endif
                         @if($venueName)<p style="margin:0;font-size:15px;">{{ $venueName }}@if($venueAddress), {{ $venueAddress }}@endif</p>@endif
-                        @if($total)<p style="margin:8px 0 0 0;font-size:14px;color:#52525b;">Total paid: {{ $total }}</p>@endif
+                        @if($tax)
+                            <p style="margin:8px 0 0 0;font-size:14px;color:#52525b;">Subtotal: {{ $subtotal }}</p>
+                            <p style="margin:0;font-size:14px;color:#52525b;">{{ $taxLabel }}: {{ $tax }}</p>
+                        @endif
+                        @if($total)<p style="margin:{{ $tax ? '0' : '8px' }} 0 0 0;font-size:14px;color:#52525b;">Total paid: {{ $total }}</p>@endif
                     </td>
                 </tr>
 

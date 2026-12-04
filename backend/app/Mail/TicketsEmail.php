@@ -51,6 +51,10 @@ class TicketsEmail extends Mailable
             'png' => QrPng::make($ticket->token),
         ])->values()->all();
 
+        // The money lines are for the buyer only. The tax lines appear only when tax was charged.
+        $taxCents = (int) $this->order->tax_cents;
+        $hasTax = $this->forBuyer && $taxCents > 0;
+
         return new Content(
             view: 'emails.tickets',
             text: 'emails.tickets-text',
@@ -67,6 +71,9 @@ class TicketsEmail extends Mailable
                     : null,
                 'rows' => $rows,
                 'total' => $this->forBuyer ? $this->totalLabel() : null,
+                'subtotal' => $hasTax ? $this->money($this->order->total_cents - $taxCents) : null,
+                'taxLabel' => $hasTax ? ($this->order->tax_label ?: 'Tax') : null,
+                'tax' => $hasTax ? $this->money($taxCents) : null,
             ],
         );
     }
@@ -88,6 +95,11 @@ class TicketsEmail extends Mailable
             return 'Free';
         }
 
-        return $this->order->currency.' '.number_format($this->order->total_cents / 100, 2);
+        return $this->money($this->order->total_cents);
+    }
+
+    private function money(int $cents): string
+    {
+        return $this->order->currency.' '.number_format($cents / 100, 2);
     }
 }

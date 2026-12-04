@@ -13,6 +13,9 @@ A ticket was booked for you.
 @if($venueName){{ $venueName }}@if($venueAddress), {{ $venueAddress }}@endif
 
 @endif
+@if($tax)Subtotal: {{ $subtotal }}
+{{ $taxLabel }}: {{ $tax }}
+@endif
 @if($total)Total paid: {{ $total }}
 @endif
 
