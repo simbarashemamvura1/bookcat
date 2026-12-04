@@ -4,10 +4,14 @@ use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CheckoutController;
 use App\Http\Controllers\Api\DevPaymentController;
 use App\Http\Controllers\Api\EventController;
+use App\Http\Controllers\Api\StripeWebhookController;
 use App\Http\Controllers\Api\TicketController;
 use App\Http\Middleware\CartToken;
 use App\Http\Middleware\JsonApi;
 use Illuminate\Support\Facades\Route;
+
+// Stripe's webhook sits outside the buyer-facing group: no cookie, and the signature is the only key.
+Route::post('v1/webhooks/stripe', StripeWebhookController::class);
 
 Route::prefix('v1')->middleware(JsonApi::class)->group(function () {
     // Public reads. The event page never sets a cookie.

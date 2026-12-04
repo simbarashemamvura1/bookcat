@@ -8,6 +8,7 @@ import { formatCountdown, formatMoney, prettySeatKey } from '@/lib/format';
 import { connectLive, type SeatChange, type SeatMessage } from '@/lib/live';
 import SeatMap from '@/components/SeatMap';
 import DetailsForm, { type Details } from '@/components/DetailsForm';
+import StripePayment from '@/components/StripePayment';
 
 const EMPTY_CART: CartState = { state: 'none', seats: [], remainingMs: null, expiresAtMs: null };
 const POLL_FALLBACK_MS = 4000; // while the live connection is down
@@ -532,7 +533,16 @@ export default function EventShop({ initialEvent }: { initialEvent: EventInfo })
               </p>
             )}
 
-            {IS_DEV ? (
+            {checkout?.clientSecret ? (
+              <div className="mt-4">
+                <StripePayment
+                  key={checkout.clientSecret}
+                  clientSecret={checkout.clientSecret}
+                  reference={order.reference}
+                  totalLabel={formatMoney(order.totalCents, order.currency)}
+                />
+              </div>
+            ) : IS_DEV ? (
               <div className="mt-4 space-y-2 rounded-lg border border-dashed border-neutral-300 p-3">
                 <p className="text-xs text-neutral-500">Development only: no real payment is taken.</p>
                 <button type="button" onClick={() => simulate('pay')} disabled={busy} className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">

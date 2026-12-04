@@ -28,6 +28,11 @@ class FakePaymentProvider implements PaymentProvider
         return ['reference' => 'fake_pi_'.Str::lower(Str::random(20)), 'client_secret' => null];
     }
 
+    public function clientSecretFor(string $reference): ?string
+    {
+        return null;
+    }
+
     public function cancelPayment(string $reference): void
     {
     }

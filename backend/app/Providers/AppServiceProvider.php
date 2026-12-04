@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Contracts\PaymentProvider;
 use App\Http\Middleware\CartToken;
 use App\Services\Payments\FakePaymentProvider;
+use App\Services\Payments\StripePaymentProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -24,6 +25,21 @@ class AppServiceProvider extends ServiceProvider
                 }
 
                 return new FakePaymentProvider();
+            }
+
+            if ($driver === 'stripe') {
+                // Automated tests never reach the real Stripe, whatever .env says.
+                if (app()->runningUnitTests()) {
+                    return new FakePaymentProvider();
+                }
+
+                $key = config('services.stripe.secret');
+
+                if (! is_string($key) || $key === '') {
+                    throw new RuntimeException('STRIPE_SECRET is not set.');
+                }
+
+                return new StripePaymentProvider($key);
             }
 
             throw new RuntimeException("Unsupported payments driver [{$driver}].");

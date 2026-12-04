@@ -451,8 +451,18 @@ class CheckoutService
     {
         $payment = $order->payments()->where('status', Payment::STATUS_PENDING)->latest('id')->first();
 
-        // The provider's client secret is not stored. A real provider will re-fetch it here.
-        return new CheckoutResult(true, 'ok', $order, $payment);
+        // The provider's client secret is not stored, so ask the provider for it again.
+        $secret = null;
+
+        if ($payment) {
+            try {
+                $secret = $this->provider->clientSecretFor($payment->provider_reference);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return new CheckoutResult(true, 'ok', $order, $payment, $secret);
     }
 
     /** Send a queued refund to the provider. Safe to repeat: the provider gets a fixed idempotency key. */
