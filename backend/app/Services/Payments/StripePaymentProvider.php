@@ -50,6 +50,21 @@ class StripePaymentProvider implements PaymentProvider
         return $intent->status === 'requires_payment_method' ? $intent->client_secret : null;
     }
 
+    public function lookupPayment(string $reference): array
+    {
+        $intent = $this->stripe->paymentIntents->retrieve($reference);
+
+        return [
+            'status' => match ($intent->status) {
+                'succeeded' => 'succeeded',
+                'canceled' => 'canceled',
+                default => 'pending',
+            },
+            'amount_cents' => (int) $intent->amount_received,
+            'currency' => strtolower((string) $intent->currency),
+        ];
+    }
+
     public function cancelPayment(string $reference): void
     {
         $this->stripe->paymentIntents->cancel($reference);

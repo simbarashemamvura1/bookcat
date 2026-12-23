@@ -14,6 +14,13 @@ class FakePaymentProvider implements PaymentProvider
     public static bool $failCreate = false;
     public static bool $failRefunds = false;
 
+    /**
+     * What lookupPayment() answers per payment reference. Tests fill this in; anything else is "pending".
+     *
+     * @var array<string, array{status: string, amount_cents: int, currency: string}>
+     */
+    public static array $lookups = [];
+
     public function name(): string
     {
         return 'fake';
@@ -31,6 +38,11 @@ class FakePaymentProvider implements PaymentProvider
     public function clientSecretFor(string $reference): ?string
     {
         return null;
+    }
+
+    public function lookupPayment(string $reference): array
+    {
+        return self::$lookups[$reference] ?? ['status' => 'pending', 'amount_cents' => 0, 'currency' => 'cad'];
     }
 
     public function cancelPayment(string $reference): void

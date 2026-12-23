@@ -493,14 +493,19 @@ class CheckoutService
     private function cancelPendingPayments(Order $order): void
     {
         foreach ($order->payments()->where('status', Payment::STATUS_PENDING)->get() as $payment) {
+            $reason = 'cancelled';
+
             try {
                 $this->provider->cancelPayment($payment->provider_reference);
             } catch (Throwable $e) {
                 report($e);
+                // The provider would not confirm the cancel (it may have been paid at the same moment).
+                // The reconciler keeps checking payments marked this way.
+                $reason = 'cancel_failed';
             }
 
             // A late success for this payment is still honored (see handlePaymentSucceeded).
-            $payment->forceFill(['status' => Payment::STATUS_FAILED, 'failure_reason' => 'cancelled'])->save();
+            $payment->forceFill(['status' => Payment::STATUS_FAILED, 'failure_reason' => $reason])->save();
         }
     }
 
