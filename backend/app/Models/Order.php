@@ -92,6 +92,11 @@ class Order extends Model
         return $this->hasMany(Payment::class);
     }
 
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class);
+    }
+
     /** Totals always come from the tickets, so an order can never disagree with its own lines. */
     public function recalculateTotals(): void
     {

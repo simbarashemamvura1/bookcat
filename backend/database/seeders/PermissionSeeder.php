@@ -26,6 +26,7 @@ class PermissionSeeder extends Seeder
             'reactivate_event' => 'Reactivate frozen event',
             'override_financial_terms' => 'Override fees / reserve / payout terms',
             'record_manual_payout' => 'Record manual payout',
+            'issue_refund' => 'Issue refunds',
             'book_ticket_admin_override' => 'Book a ticket with admin override',
             'create_coupon' => 'Create coupons',
         ];
