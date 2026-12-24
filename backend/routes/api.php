@@ -15,6 +15,10 @@ Route::post('v1/webhooks/stripe', StripeWebhookController::class);
 
 Route::prefix('v1')->middleware(JsonApi::class)->group(function () {
     // Public reads. The event page never sets a cookie.
+    // The homepage list: upcoming public events, soonest first.
+    Route::get('events', [EventController::class, 'index'])
+        ->middleware('throttle:public-read');
+
     Route::get('events/{slug}', [EventController::class, 'show'])
         ->middleware('throttle:public-read');
 

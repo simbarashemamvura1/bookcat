@@ -15,6 +15,56 @@ class EventController extends Controller
 {
     use ApiResponses;
 
+    /**
+     * The homepage list: public events that have not finished yet, soonest first.
+     * The query narrows things down, then every event is checked again with the same rule the
+     * event page uses, so the list can never show something the page itself would refuse to open.
+     */
+    public function index(): JsonResponse
+    {
+        $events = Event::query()
+            ->whereNotNull('made_public_at')
+            ->where('review_status', Event::REVIEW_APPROVED)
+            ->whereNotNull('activated_at')
+            ->where(fn ($q) => $q->where('is_free', true)->orWhereNotNull('creation_fee_paid_at'))
+            ->whereNotNull('starts_at')
+            ->where(fn ($q) => $q
+                ->where('ends_at', '>=', now())
+                ->orWhere(fn ($q2) => $q2->whereNull('ends_at')->where('starts_at', '>=', now())))
+            ->withMin('seats as price_from_cents', 'price_cents')
+            ->with('floorPlan.venue', 'organizer')
+            ->orderBy('starts_at')
+            ->orderBy('id')
+            ->limit(60)
+            ->get()
+            ->filter(fn (Event $event) => $event->isVisibleToPublic())
+            ->values();
+
+        return response()->json([
+            'events' => $events->map(function (Event $event) {
+                $venue = $event->floorPlan?->venue;
+
+                return [
+                    'slug' => $event->slug,
+                    'title' => $event->title,
+                    'category' => $event->category,
+                    'startsAt' => $event->starts_at?->toIso8601String(),
+                    'currency' => $event->currency,
+                    'isFree' => $event->is_free,
+                    'organizer' => ['name' => $event->organizer->business_name],
+                    'venue' => $venue ? [
+                        'name' => $venue->name,
+                        'city' => $venue->city,
+                        'region' => $venue->region,
+                        'timezone' => $venue->timezone,
+                    ] : null,
+                    'priceFromCents' => $event->price_from_cents !== null ? (int) $event->price_from_cents : null,
+                    'saleState' => $this->saleState($event),
+                ];
+            })->all(),
+        ]);
+    }
+
     public function show(string $slug): JsonResponse
     {
         $event = $this->publicEvent($slug);

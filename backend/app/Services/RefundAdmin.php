@@ -16,6 +16,7 @@ use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -187,6 +188,13 @@ class RefundAdmin
                     'admin-refund-'.$fresh->id,
                 );
             } catch (Throwable $e) {
+                Log::warning('Refund not completed at the provider; it stays pending and will be retried.', [
+                    'refund_id' => $fresh->id,
+                    'order_id' => $fresh->order_id,
+                    'amount_cents' => $fresh->amount_cents,
+                    'provider_reference' => $payment->provider_reference,
+                    'error' => get_class($e).': '.$e->getMessage(),
+                ]);
                 report($e);
 
                 return false; // stays pending; checkout:reconcile retries it

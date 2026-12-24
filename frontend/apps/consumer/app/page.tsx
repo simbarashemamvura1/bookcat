@@ -1,69 +1,91 @@
-import Image from "next/image";
+import Link from 'next/link';
+import { fetchEvents, type EventSummary } from '@/lib/server-api';
+import { formatMoney } from '@/lib/format';
 
-export default function Home() {
+// Always built when someone asks for it, never when the site is built (the API is not up then).
+export const dynamic = 'force-dynamic';
+
+/** "Thu, Dec 17, 10:33 PM", in the venue's own time zone so every visitor reads the same time. */
+function shortDate(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  }).format(new Date(iso));
+}
+
+function priceText(event: EventSummary): string | null {
+  if (event.isFree || event.priceFromCents === 0) {
+    return 'Free';
+  }
+
+  return event.priceFromCents !== null ? `From ${formatMoney(event.priceFromCents, event.currency)}` : null;
+}
+
+const STATE_BADGE: Record<EventSummary['saleState'], { text: string; className: string }> = {
+  on_sale: { text: 'On sale', className: 'bg-emerald-100 text-emerald-800' },
+  countdown: { text: 'Booking opens soon', className: 'bg-sky-100 text-sky-800' },
+  paused: { text: 'Booking paused', className: 'bg-amber-100 text-amber-900' },
+  sold_out: { text: 'Sold out', className: 'bg-neutral-200 text-neutral-700' },
+};
+
+function EventCard({ event }: { event: EventSummary }) {
+  const badge = STATE_BADGE[event.saleState];
+  const price = priceText(event);
+  const place = event.venue ? [event.venue.name, event.venue.city].filter(Boolean).join(', ') : null;
+  const when = event.startsAt ? shortDate(event.startsAt, event.venue?.timezone ?? 'America/Toronto') : null;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <li>
+      <Link
+        href={`/events/${event.slug}`}
+        className="block h-full rounded-xl border border-neutral-200 bg-white p-5 text-neutral-900 shadow-sm transition hover:border-neutral-400 hover:shadow focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-xs uppercase tracking-wide text-neutral-500">{event.category ?? event.organizer.name}</p>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        <h2 className="mt-2 text-xl font-semibold leading-snug">{event.title}</h2>
+
+        {when && <p className="mt-2 text-sm text-neutral-700">{when}</p>}
+        {place && <p className="text-sm text-neutral-600">{place}</p>}
+        {event.category && <p className="mt-1 text-xs text-neutral-500">By {event.organizer.name}</p>}
+
+        {price && <p className="mt-4 text-sm font-semibold">{price}</p>}
+      </Link>
+    </li>
+  );
+}
+
+export default async function Home() {
+  const events = await fetchEvents();
+
+  return (
+    <main className="mx-auto w-full max-w-5xl px-4 py-10">
+      <h1 className="text-3xl font-bold">Upcoming events</h1>
+      <p className="mt-2 text-sm opacity-70">Pick an event, choose your seats and book in a few minutes.</p>
+
+      {events === null ? (
+        <div className="mt-8 rounded-xl border border-neutral-200 bg-white p-8 text-center text-neutral-900 shadow-sm">
+          <p className="text-lg font-semibold">We can&apos;t load events right now</p>
+          <p className="mt-1 text-sm text-neutral-600">Please refresh the page in a moment.</p>
         </div>
-      </main>
-    </div>
+      ) : events.length === 0 ? (
+        <div className="mt-8 rounded-xl border border-neutral-200 bg-white p-8 text-center text-neutral-900 shadow-sm">
+          <p className="text-lg font-semibold">No upcoming events yet</p>
+          <p className="mt-1 text-sm text-neutral-600">New events are added all the time. Check back soon.</p>
+        </div>
+      ) : (
+        <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {events.map((event) => (
+            <EventCard key={event.slug} event={event} />
+          ))}
+        </ul>
+      )}
+    </main>
   );
 }
