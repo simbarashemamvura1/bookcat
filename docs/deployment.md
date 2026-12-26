@@ -42,23 +42,24 @@ Never paste a key or secret into chat, a commit, or a screenshot. Type secrets s
 
 ## Part 2. Create the API app
 
-1. cloud.laravel.com, New application. Connect GitHub, pick the `bookcat` repository and the `development` branch.
-2. When it asks which folder: choose `backend`. (If it does not offer `backend`, tell me.)
-3. Region: the one closest to Windsor (US East or Canada if listed). Use the same region for everything.
-4. Build commands: leave Cloud's defaults. Deploy command, replace with these two lines:
+What actually worked for us (the dashboard form only offers the repository root, and only reads the `main` branch):
+
+1. Merge `development` into `main` on GitHub once, so Cloud can recognise `backend` as a Laravel app.
+2. Install the Cloud command-line tool: `npm install -g @laravel/cloud-cli`, then `cloud auth`.
+3. From the repo folder run `cloud application:create --root-directory=backend`. Name it, pick the repository, and choose region **US East (N. Virginia)**. Serverless Postgres is only offered there. Canada (Central) only has MySQL, and Bookcat is built and tested on Postgres.
+4. In the environment's Settings, set **Git branch** to `development`.
+5. Deploy commands (Settings page, "Deploy commands"):
 
    ```
    php artisan migrate --force
    php artisan db:seed --class=PermissionSeeder --force
    ```
 
-   Both are safe to run on every deploy.
-
 ### Attach the services (on the environment's canvas)
 
-- **Database**: Serverless Postgres. If there is a setting to stop it sleeping when idle, turn it off for the pilot.
-- **Cache**: Laravel Valkey. This holds the seat reservations. Keep the default eviction policy; our data is tiny.
-- **Managed queue**: add one, standard type, default size. Cloud then sets `QUEUE_CONNECTION=cloud` itself.
+- **Database**: Serverless Postgres **17** in US East. Turn off scale to zero.
+- **Cache**: Laravel Valkey. This holds the seat reservations. Turn off scale to zero.
+- **Managed queue**: standard, default size, with `--tries` 3 and `--backoff` 30. Cloud sets `QUEUE_CONNECTION=cloud` itself.
 - **Scheduler**: switch it on. It runs `checkout:housekeeping` every minute and `checkout:reconcile` every two.
 - **App compute**: turn off sleeping/hibernation. Payment confirmations from Stripe must never hit a sleeping app.
 
@@ -79,10 +80,10 @@ Add these yourself:
 | `CORS_ALLOWED_ORIGINS` | same as `FRONTEND_URL` |
 | `LOG_LEVEL` | `info` |
 | `CACHE_STORE` | `redis` |
-| `SESSION_DRIVER` | `database` |
+| `SESSION_DRIVER` | already set to `redis` by Cloud, leave it |
 | `SESSION_SECURE_COOKIE` | `true` |
 | `BROADCAST_CONNECTION` | `null` (live seat updates come on Day 11) |
-| `MAIL_MAILER` | `postmark` |
+| `MAIL_MAILER` | `log` until Day 11, then `postmark` |
 | `POSTMARK_API_KEY` | from Postmark, server API token (a secret) |
 | `MAIL_FROM_ADDRESS` | a sender you confirmed in Postmark |
 | `MAIL_FROM_NAME` | `Bookcat` |
@@ -130,13 +131,28 @@ This is a different secret from the one your local `stripe listen` uses. Keep th
 
 ## Part 5. Create the first admin
 
-In the API app, open the Commands tab (a place to run artisan commands) and run:
+Laravel Cloud's Commands tab cannot show a hidden password prompt, so the password is passed once through a temporary setting. Do these in order and do not skip the clean-up.
 
-```
-php artisan bookcat:create-admin you@example.com --name="Your Name"
-```
+1. Set the temporary password. This asks for it without showing it and sends it straight to Cloud:
 
-It asks for a password at a hidden prompt. Use 12 or more characters and a password manager. The admin console is then at `https://<your API address>/business`.
+   ```powershell
+   cd C:\Users\User\bookcat
+   $s = Read-Host "Admin password (12+ characters)" -AsSecureString
+   $p = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+   $p | cloud environment:variables production --action=set --key=BOOKCAT_ADMIN_PASSWORD --value-stdin
+   ```
+
+2. Redeploy the environment (a setting only applies after a deploy).
+3. In the Commands tab run:
+
+   ```
+   php artisan bookcat:create-admin you@example.com --name="Your Name" --password-from-config
+   ```
+
+4. **Delete the temporary setting.** Run `cloud environment:variables production` and choose the delete action for `BOOKCAT_ADMIN_PASSWORD`, or remove it from the environment's variables page. Then redeploy again.
+5. Log in at `https://<your API address>/business`. The console may ask you to set up an authenticator app (two-step sign-in) the first time.
+
+On your own computer you can still run `php artisan bookcat:create-admin you@example.com --name="Your Name"` and type the password at the hidden prompt.
 
 ---
 

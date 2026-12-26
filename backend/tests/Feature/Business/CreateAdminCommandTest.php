@@ -76,4 +76,59 @@ class CreateAdminCommandTest extends TestCase
     {
         $this->artisan('bookcat:create-admin', ['email' => 'not-an-email', '--name' => 'X'])->assertFailed();
     }
+
+    public function test_password_can_come_from_config_for_servers_that_cannot_prompt(): void
+    {
+        config(['bookcat_admin.bootstrap_password' => 'one-time-pass-123']);
+
+        $this->artisan('bookcat:create-admin', [
+            'email' => 'live@example.test',
+            '--name' => 'Live Admin',
+            '--password-from-config' => true,
+        ])->assertSuccessful();
+
+        $account = BusinessAccount::where('email', 'live@example.test')->firstOrFail();
+
+        $this->assertTrue($account->isSuperAdmin());
+        $this->assertSame('active', $account->status);
+        $this->assertTrue(Hash::check('one-time-pass-123', $account->password));
+    }
+
+    public function test_config_mode_refuses_when_no_password_is_set(): void
+    {
+        config(['bookcat_admin.bootstrap_password' => null]);
+
+        $this->artisan('bookcat:create-admin', [
+            'email' => 'nopass@example.test',
+            '--name' => 'No Pass',
+            '--password-from-config' => true,
+        ])->assertFailed();
+
+        $this->assertFalse(BusinessAccount::where('email', 'nopass@example.test')->exists());
+    }
+
+    public function test_config_mode_refuses_a_short_password(): void
+    {
+        config(['bookcat_admin.bootstrap_password' => 'short']);
+
+        $this->artisan('bookcat:create-admin', [
+            'email' => 'weak@example.test',
+            '--name' => 'Weak',
+            '--password-from-config' => true,
+        ])->assertFailed();
+
+        $this->assertFalse(BusinessAccount::where('email', 'weak@example.test')->exists());
+    }
+
+    public function test_config_mode_needs_a_name_because_it_cannot_ask(): void
+    {
+        config(['bookcat_admin.bootstrap_password' => 'one-time-pass-123']);
+
+        $this->artisan('bookcat:create-admin', [
+            'email' => 'noname@example.test',
+            '--password-from-config' => true,
+        ])->assertFailed();
+
+        $this->assertFalse(BusinessAccount::where('email', 'noname@example.test')->exists());
+    }
 }
