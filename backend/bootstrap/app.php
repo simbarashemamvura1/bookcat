@@ -14,7 +14,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // On Laravel Cloud (and behind the Next.js site) every request arrives through a proxy.
+        // Trusting it lets Laravel see the real scheme (https) and host, so links and redirects in
+        // the admin console stay on https. The address is read from X-Forwarded-For. Because every
+        // hop is trusted, a visitor could fake that header, so the per-address rate limits are
+        // softer than they look; the per-cart and per-email limits are unaffected. Day 12 tightens this.
+        $middleware->trustProxies(at: '*');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
